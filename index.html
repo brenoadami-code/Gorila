@@ -1,0 +1,94 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>GORILA HYBRID</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#101010"><link rel="manifest" href="manifest.webmanifest">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#101010;color:#F4F4F4;font:17px -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 110px)}
+main{max-width:520px;margin:auto}section{background:#242424;border-radius:14px;padding:14px;margin:10px 0}h1{font-size:20px;letter-spacing:.04em}h2{font-size:22px;margin:0 0 4px}
+button,select,input,textarea{font:inherit;color:inherit;background:#101010;border:1px solid #444;border-radius:12px;min-height:52px;padding:8px 12px;width:100%}
+.r{display:flex;gap:8px;align-items:center;margin:8px 0}.r>label{width:70px;flex:none}.r button.s{width:64px;flex:none;font-size:24px}input[type=text]{text-align:center;font-size:24px}
+.go{background:#86EFAC;color:#101010;font-weight:700;min-height:64px}small{color:#bbb}progress{width:100%;accent-color:#86EFAC}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#242424;padding:8px 14px calc(env(safe-area-inset-bottom) + 8px);display:none}#bar b{font-size:28px;color:#C4B5FD}#err{color:#F87171}
+</style></head><body><main>
+<h1>GORILA HYBRID</h1><div id="err" role="alert"></div><div id="app">Carregando…</div></main><div id="bar"></div>
+<script src="core.js"></script><script>
+const $=i=>document.getElementById(i),iso=(d=new Date())=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const DEMO=iso()<'2027-01-03',DBN=DEMO?'gorila-teste':'gorila';
+const names=new Set(PLAN.flatMap(p=>p[1].map(x=>x.n))),LOADS=['total','por lado','por halter','por polia'],EX=['boa','regular','ruim'];
+let logs=[],db,sets=[],meta={},cur=null,editing=null,busy=false;
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+function write(store,fn){return new Promise((ok,no)=>{const t=db.transaction(store,'readwrite',{durability:'strict'});t.oncomplete=ok;t.onabort=t.onerror=()=>no(t.error);fn(t.objectStore(store))})}
+const fail=e=>{$('err').textContent='NÃO SALVO: '+(e&&e.message||'falha no armazenamento')+'. Anote a série e exporte um backup.';scrollTo(0,0)};
+async function setMeta(k,v){await write('meta',s=>s.put({k,v}));meta[k]=v}
+async function load(){sets=await req(db.transaction('sets').objectStore('sets').getAll());logs=await req(db.transaction('log').objectStore('log').getAll());meta={};for(const m of await req(db.transaction('meta').objectStore('meta').getAll()))meta[m.k]=m.v}
+function open(){const r=indexedDB.open(DBN,2);r.onupgradeneeded=()=>{for(const[n,k]of[['sets','id'],['meta','k'],['log','id']])if(!r.result.objectStoreNames.contains(n))r.result.createObjectStore(n,{keyPath:k})};return req(r)}
+const active=()=>meta.active;
+const today=()=>sets.filter(s=>s.date===active().date);
+const extra=x=>meta[`extra|${active().date}|${x.n}`]||0,skipped=x=>meta[`skip|${active().date}|${x.n}`];
+function nextSet(x){const done=new Set(today().filter(s=>s.ex===x.n).map(s=>s.n));for(let n=1;n<=x.s+extra(x);n++)if(!done.has(n))return n}
+function week(){const d=new Date();d.setDate(d.getDate()-d.getDay());const from=iso(d);d.setDate(d.getDate()+7);return sets.filter(s=>s.date>=from&&s.date<iso(d)&&!s.extra).length}
+function render(){
+ const app=$('app'),a=active(),head=`<small>${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'})}${DEMO?' · MODO TESTE (dados separados até 03/01/2027)':''}</small><section>Semana: <b>${week()}/93</b> séries<progress max="93" value="${week()}"></progress></section>`;
+ if(!a){app.innerHTML=head+`<section><select id="day">${PLAN.slice(0,6).map((p,i)=>`<option value="${i}" ${i===new Date().getDay()?'selected':''}>${p[0]} (${p[1].reduce((t,x)=>t+x.s,0)} séries)</option>`).join('')}</select>${new Date().getDay()===6?'<p>Hoje é descanso.</p>':''}<p></p><button class="go" onclick="start()">INICIAR TREINO</button></section>`+tools();return}
+ const list=PLAN[a.day][1],total=list.reduce((t,x)=>t+x.s,0),done=today().filter(s=>!s.extra).length;
+ cur=null;let x=editing?list.find(x=>x.n===editing.ex):(list.find(x=>x.n===a.pick&&!skipped(x)&&nextSet(x))||list.find(x=>!skipped(x)&&nextSet(x)));
+ let h=head+`<section>${PLAN[a.day][0]}: ${done}/${total} feitas, ${total-done} restantes<br><small id="clock"></small><button onclick="toggleSession()">${a.pausedAt?'Retomar':'Pausar'} sessão</button><select onchange="pick(this.value)">${list.map((e,i)=>`<option value="${i}" ${x===e?'selected':''}>${e.n} (${today().filter(s=>s.ex===e.n).length}/${e.s+extra(e)})${skipped(e)?' pulado':''}</option>`).join('')}</select></section>`;
+ if(x){const n=editing?editing.n:nextSet(x),load=editing?editing.load:meta['load|'+x.n]||'total';cur={x,n};
+  h+=`<section><h2>${x.n}</h2><small>${x.g}${x.x?' + '+x.x:''}</small><p>Série ${n} de ${x.s+extra(x)} · ${x.a}–${x.b} reps · RIR ${x.c===x.d?x.c:x.c+'–'+x.d} · ${x.r}s</p><p id="rec"></p>
+  <div class="r"><label>Tipo</label><select id="load" onchange="suggest()">${LOADS.map(l=>`<option ${l===load?'selected':''}>${l}</option>`).join('')}</select></div>
+  <div class="r"><label>Degrau kg</label><input type="text" inputmode="decimal" id="inc" value="${meta['inc|'+x.n]||2.5}" onchange="suggest()"></div>
+  ${[['kg','Carga kg'],['reps','Reps'],['rir','RIR']].map(([i,l])=>`<div class="r"><label>${l}</label><button class="s" onclick="bump('${i}',-1)">−</button><input type="text" inputmode="decimal" id="${i}"><button class="s" onclick="bump('${i}',1)">+</button></div>`).join('')}
+  <div class="r"><label>Execução</label><select id="exec">${EX.map(v=>`<option>${v}</option>`).join('')}</select></div>
+  <div class="r"><label>Dor?</label><select id="pain"><option value="">não</option><option value="1">sim</option></select></div>
+  <textarea id="note" placeholder="Observações"></textarea><p></p><button class="go" onclick="save()">${editing?'SALVAR EDIÇÃO':'CONFIRMAR SÉRIE'}</button>
+  <div class="r"><button onclick="addSet()">+ série extra</button><button onclick="skip()">Pular exercício</button></div><small id="hist"></small></section>`}
+ else h+='<section><h2>Treino concluído</h2><p>Avalie e finalize abaixo.</p></section>';
+ h+=`<section>${today().sort((p,q)=>p.at-q.at).map(s=>`<div class="r"><span style="flex:1">${esc(s.ex)} #${s.n}<br><small>${s.kg} kg × ${s.reps}, RIR ${s.rir}</small></span><button class="s" aria-label="Editar" onclick="edit('${s.id}')">✎</button><button class="s" aria-label="Apagar" onclick="del('${s.id}')">×</button></div>`).join('')||'Nenhuma série ainda.'}</section>
+ <section><textarea id="final" placeholder="Pump 0–10 por grupo, energia, força, fadiga, dor articular, satisfação"></textarea><p></p><button onclick="finish()">Finalizar treino</button></section>`;
+ app.innerHTML=h+tools();
+ if(x){suggest();if(editing)for(const k of ['kg','reps','rir','exec','note'])$(k).value=editing[k];if(editing&&editing.pain)$('pain').value='1'}
+ tick()}
+const num=i=>{const v=$(i).value.trim().replace(',','.');return v===''?NaN:Number(v)};
+function suggest(){const{x,n}=cur,load=$('load').value,inc=num('inc')||2.5;
+ const old=sets.filter(s=>s.ex===x.n&&s.load===load&&s.date<active().date).sort((p,q)=>q.date.localeCompare(p.date));
+ const r=recommend(x,old.filter(s=>s.n===n),inc,today().find(s=>s.ex===x.n&&s.load===load&&s.n===n-1),recoveryToday());
+ $('kg').value=r.kg??'';$('reps').value=r.reps??x.a;$('rir').value=x.c;$('rec').textContent=(r.kg!=null?`Sugestão: ${r.kg} kg × ${r.reps}, RIR ${x.c}. `:'')+r.why;
+ const days=[...new Set(old.map(s=>s.date))].slice(0,3);
+ $('hist').textContent=days.map(d=>d.slice(8)+'/'+d.slice(5,7)+': '+old.filter(s=>s.date===d).sort((p,q)=>p.n-q.n).map(s=>s.kg+'×'+s.reps+' @'+s.rir).join(', ')).join(' | ')||'Sem sessões comparáveis.'}
+function bump(i,d){const step=i==='kg'?num('inc')||2.5:1;$(i).value=Math.max(0,Math.round(((num(i)||0)+d*step)*100)/100)}
+const valid=s=>s&&names.has(s.ex)&&/^\d{4}-\d\d-\d\d$/.test(s.date)&&Number.isInteger(s.n)&&s.n>0&&s.id===`${s.date}|${s.ex}|${s.n}`&&Number.isFinite(s.kg)&&s.kg>=0&&s.kg<=1000&&Number.isInteger(s.reps)&&s.reps>0&&s.reps<=200&&s.rir>=0&&s.rir<=10&&LOADS.includes(s.load)&&EX.includes(s.exec)&&typeof s.note==='string'&&Number.isFinite(s.at);
+async function guard(fn){if(busy)return;busy=true;try{await fn();$('err').textContent='';render()}catch(e){fail(e)}busy=false}
+function toggleSession(){const a=active();if(!a)return;guard(()=>setMeta('active',a.pausedAt?{...a,pausedMs:(a.pausedMs||0)+Date.now()-a.pausedAt,pausedAt:null}:{...a,pausedAt:Date.now()}))}
+const start=()=>{const day=+$('day').value;guard(()=>setMeta('active',{date:iso(),day,start:Date.now()}))};
+const pick=i=>{editing=null;guard(()=>setMeta('active',{...active(),pick:PLAN[active().day][1][i].n}))};
+function save(){const{x,n}=cur,date=active().date,s={id:`${date}|${x.n}|${n}`,date,ex:x.n,n,kg:num('kg'),reps:num('reps'),rir:num('rir'),load:$('load').value,exec:$('exec').value,pain:!!$('pain').value,note:$('note').value,extra:n>x.s,at:editing?editing.at:Date.now()},inc=num('inc')||2.5,edited=!!editing;
+ if(!valid(s))return alert('Confira carga, repetições e RIR.');
+ guard(async()=>{await write('sets',st=>edited?st.put(s):st.add(s));await load();editing=null;
+  await setMeta('load|'+x.n,s.load);await setMeta('inc|'+x.n,inc);
+  if(s.pain){await setMeta(`skip|${date}|${x.n}`,true);await setMeta('rest',null);alert('Interrompa este exercício. Não treine com dor; procure avaliação.')}
+  else if(!edited)await setMeta('rest',{end:Date.now()+x.r*1000,total:x.r})})}
+const edit=id=>{editing=sets.find(s=>s.id===id);render();scrollTo(0,0)};
+const del=id=>confirm('Apagar esta série?')&&guard(async()=>{await write('sets',s=>s.delete(id));editing=null;await load()});
+const addSet=()=>{const{x}=cur;guard(()=>setMeta(`extra|${active().date}|${x.n}`,extra(x)+1))};
+const skip=()=>{const{x}=cur;if(confirm('Autoriza pular '+x.n+'?'))guard(()=>setMeta(`skip|${active().date}|${x.n}`,true))};
+const finish=()=>{const a=active(),note=$('final').value;if(confirm('Finalizar o treino?'))guard(async()=>{await setMeta('session|'+a.date+'|'+a.start,{...a,end:Date.now(),note});await setMeta('rest',null);await setMeta('active',null)})};
+const rest=r=>setMeta('rest',r).then(tick).catch(fail);
+function adj(s){const r={...meta.rest};if(r.left!=null)r.left=Math.max(0,r.left+s*1000);else r.end=Math.max(Date.now(),r.end)+s*1000;rest(r)}
+function pause(){const r={...meta.rest};if(r.left!=null){r.end=Date.now()+r.left;delete r.left}else r.left=Math.max(0,r.end-Date.now());rest(r)}
+const restart=()=>rest({end:Date.now()+meta.rest.total*1000,total:meta.rest.total});
+const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+function tick(){const a=active(),r=meta.rest,b=$('bar');if(a&&$('clock'))$('clock').textContent='Sessão '+fmt(Math.floor(((a.pausedAt||Date.now())-a.start-(a.pausedMs||0))/1000));
+ b.style.display=r?'block':'none';if(!r)return;
+ if(!b.firstChild)b.innerHTML=`Descanso <b id="rt"></b><div class="r">${['−15|adj(-15)','+15|adj(15)','+30|adj(30)','⏯|pause()','↻|restart()','Pular|rest(null)'].map(v=>`<button onclick="${v.split('|')[1]}">${v.split('|')[0]}</button>`).join('')}</div>`;
+ $('rt').textContent=fmt(Math.ceil(Math.max(0,r.left??r.end-Date.now())/1000))+(r.left!=null?' pausado':'')}
+const tools=()=>`<section><div class="r"><button onclick="backup()">Exportar backup</button><button onclick="$('file').click()">Restaurar</button></div><input type="file" id="file" accept=".json" hidden onchange="restore(this.files[0])"><small>${meta.backup?'Último backup exportado: '+meta.backup:'Nenhum backup exportado ainda.'}</small></section>`;
+async function backup(){try{await load();const name=`${DBN}-${iso()}.json`,f=new File([JSON.stringify({app:DBN,schema:2,sets,meta,log:logs})],name,{type:'application/json'});
+ if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f]});else{const l=document.createElement('a');l.href=URL.createObjectURL(f);l.download=name;l.click()}
+ await setMeta('backup',iso());render()}catch(e){if(e.name!=='AbortError')alert('Backup não concluído: '+e.message)}}
+async function restore(f){try{const d=JSON.parse(await f.text());if(d.app!==DBN||d.schema!==1||!Array.isArray(d.sets)||!d.sets.every(valid))throw Error('arquivo inválido ou de outro modo (teste/real)');
+ await load();const have=new Set(sets.map(s=>s.id)),add=d.sets.filter(s=>!have.has(s.id));
+ await write('sets',st=>add.forEach(s=>st.put(s)));
+ const m=Object.entries(d.meta||{}).filter(([k])=>/^(session|extra|skip|load|inc)\|/.test(k)&&!(k in meta)&&!/[<>"]/.test(JSON.stringify(d.meta[k])));
+ await write('meta',st=>m.forEach(([k,v])=>st.put({k,v})));await load();render();alert(add.length+' séries restauradas. As existentes foram mantidas.')}catch(e){alert('Nada restaurado ou restauração incompleta: '+e.message)}}
+addEventListener('load',async()=>{try{db=await open();await load();render();setInterval(tick,500);if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();if('serviceWorker'in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js')}catch(e){fail(e);$('app').textContent='Banco indisponível. Não registre treinos aqui.'}});
+</script><script src="modules.js"></script><script src="upgrade.js"></script></body></html>
